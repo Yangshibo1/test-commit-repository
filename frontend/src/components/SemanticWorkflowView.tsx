@@ -280,14 +280,13 @@ export default function SemanticWorkflowView({
 
   if (!workflow) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-xl rounded-3xl border border-line bg-white/80 p-8 text-center shadow-lg">
-          <div className="text-accent text-xs font-medium">从记录到工作流</div>
-          <h2 className="font-semibold text-2xl mt-3">整理这次分析的过程</h2>
-          <p className="text-muted text-sm leading-6 mt-3">
-            将会话记录整理成清晰的分析阶段，连接每个阶段的目标、结果与原始证据。
+      <div className="semantic-start">
+        <div className="semantic-start-form">
+          <h2 className="font-semibold text-xl">生成语义工作流</h2>
+          <p className="text-[var(--workbench-muted)] text-sm leading-6 mt-2">
+            将会话整理为输入、规划、执行和修改四类阶段，保留每个阶段的目标、结果和证据。
           </p>
-          <label className="block text-left text-xs text-muted mt-6">
+          <label className="block text-xs font-semibold text-[var(--workbench-muted)] mt-5">
             阶段摘要要求
             <textarea
               value={annotationGuidance}
@@ -295,16 +294,15 @@ export default function SemanticWorkflowView({
               maxLength={1000}
               rows={4}
               placeholder="例如：每个阶段保留一个目标、两句摘要和三条关键结果。"
-              className="w-full mt-2 px-3 py-2 rounded-xl border border-line bg-white text-ink text-sm resize-none"
+              className="semantic-guidance"
             />
-            <span className="block mt-1 text-[11px]">控制摘要的详略，保留原始记录与证据引用。</span>
           </label>
-          <div className="flex items-center justify-center mt-4">
+          <div className="flex items-center mt-4">
             <button
               type="button"
               disabled={loading}
               onClick={() => void onGenerate(annotationGuidance)}
-              className="px-5 py-2.5 rounded-full bg-accent text-white text-sm disabled:opacity-50"
+              className="semantic-button semantic-button-accent"
             >
               {loading ? '正在整理…' : '生成分析工作流'}
             </button>
@@ -315,7 +313,7 @@ export default function SemanticWorkflowView({
               type="button"
               disabled={loading}
               onClick={() => void onGenerate(annotationGuidance, progress.inference_id)}
-              className="mt-4 px-5 py-2.5 rounded-full bg-accent text-white text-sm disabled:opacity-50"
+              className="mt-4 semantic-button"
             >
               继续未完成分析
             </button>
@@ -352,7 +350,7 @@ export default function SemanticWorkflowView({
           <button type="button" className="semantic-button semantic-button-accent" disabled={aggregateBusy||loading||['scheduled','running','retrying'].includes(progress?.status||'')} onClick={()=>void generateAggregation()}>{aggregateBusy?'正在聚合…':aggregation?'重新聚合语义':'聚合语义'}</button>
           <button type="button" className="semantic-button" aria-pressed={outlineOpen} onClick={() => setOutlineOpen(!outlineOpen)}>阶段目录</button>
           <button type="button" className="semantic-button" aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>阶段详情</button>
-          <button type="button" className="semantic-button semantic-button-accent" aria-expanded={settingsOpen} aria-controls="semantic-analysis-settings" onClick={() => setSettingsOpen(!settingsOpen)}>分析设置{running && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-current" />}</button>
+          <button type="button" className="semantic-button" aria-expanded={settingsOpen} aria-controls="semantic-analysis-settings" onClick={() => setSettingsOpen(!settingsOpen)}>分析设置{running && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-current" />}</button>
         </div>
       </div>
       <div className="semantic-aggregation-status" aria-label="语义聚合状态">
@@ -360,6 +358,11 @@ export default function SemanticWorkflowView({
         <span>泳道内从上到下 · 跨列推进与回访保留原顺序</span>
         {aggregateBusy&&<span>{aggregateProgress?.message}</span>}
         {aggregation&&<span>{aggregation.inference_run.model} · {aggregation.inference_run.call_count} 次调用 · {Math.round(aggregation.inference_run.elapsed_seconds)} 秒</span>}
+        {!workflow.validation.valid && (
+          <span className="font-semibold text-amber-800" role="status">
+            生成完成，{workflow.validation.issue_count} 项校验需复核
+          </span>
+        )}
       </div>
       {aggregateError&&<div className="semantic-aggregation-error">{aggregateError}</div>}
 

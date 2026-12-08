@@ -252,12 +252,17 @@ export default function ExecutionWorkflowView({ trace, liveState, onEvidence, on
 
   return (
     <div className="semantic-workspace event-workspace">
-      {headerActions && createPortal(<div className="event-header-actions" aria-label="执行工作流操作">
+      {headerActions && createPortal(<div className="event-header-actions" role="group" aria-label="执行工作流操作" onKeyDown={(event) => {
+        if (event.key === 'Escape' && moreActionsOpen) {
+          setMoreActionsOpen(false);
+          event.currentTarget.querySelector<HTMLButtonElement>('.event-more-button')?.focus();
+        }
+      }}>
         <button type="button" className="semantic-button semantic-button-accent" disabled={submitting} onClick={openAnalysis}>语义分析</button>
         <button type="button" className="semantic-button" aria-pressed={showArtifacts} onClick={() => { setShowArtifacts(!showArtifacts); setDirectoryOpen(false); setMoreActionsOpen(false); }}>产物目录 · {artifactIndex.artifacts.length}</button>
-        <button type="button" className="semantic-button event-more-button" aria-expanded={moreActionsOpen} onClick={() => setMoreActionsOpen(!moreActionsOpen)}>更多</button>
-        <div className={`event-secondary-actions ${moreActionsOpen ? 'is-open' : ''}`}>
-          <label className="semantic-button cursor-pointer">导入 AI 结果<input type="file" accept=".json" className="hidden" onChange={event => { void importWorkflow(event.target.files?.[0]); setMoreActionsOpen(false); }} /></label>
+        <button type="button" className="semantic-button event-more-button" aria-expanded={moreActionsOpen} aria-controls="event-secondary-actions" onClick={() => setMoreActionsOpen(!moreActionsOpen)}>更多</button>
+        <div className="event-secondary-actions" id="event-secondary-actions" hidden={!moreActionsOpen}>
+          <label className="semantic-button workbench-upload">导入 AI 结果<input type="file" accept=".json" onChange={event => { void importWorkflow(event.target.files?.[0]); setMoreActionsOpen(false); }} /></label>
           <button type="button" className="semantic-button" disabled={!workflow} aria-pressed={weighted && !!workflow} onClick={() => { setWeighted(!weighted); setMoreActionsOpen(false); }}>突出关键事件</button>
           <button type="button" className="semantic-button" aria-pressed={directoryOpen} onClick={() => { setDirectoryOpen(!directoryOpen); setShowArtifacts(false); setMoreActionsOpen(false); }}>事件目录</button>
           <button type="button" className="semantic-button" aria-pressed={detailsOpen} onClick={() => { setDetailsOpen(!detailsOpen); setMoreActionsOpen(false); }}>事件详情</button>
@@ -320,8 +325,14 @@ export default function ExecutionWorkflowView({ trace, liveState, onEvidence, on
           </div>
         </aside>}
         <section className="semantic-canvas-panel" aria-label="执行工作流图">
-          <div className="semantic-canvas-heading">
-            <span className="text-xs text-muted">{legacyClassification ? '核心事件在左' : '决策、转折、结果在左'} · 实线：关键关系 · 虚线：辅助关系 · 上下连接优先 · 侧向按需简化 · 绿：逻辑 / 棕：规则 / 灰：顺序</span>
+          <div className="semantic-canvas-heading event-canvas-heading">
+            <div className="event-edge-legend" aria-label="连线图例">
+              <span title={legacyClassification ? '核心事件在左' : '决策、转折、结果在左'}>关键事件在左</span>
+              <span className="event-legend-line is-logical">逻辑</span>
+              <span className="event-legend-line is-rule">规则</span>
+              <span className="event-legend-line is-sequence">顺序</span>
+              <span className="event-legend-weight">实线关键 / 虚线辅助</span>
+            </div>
             <div className="flex gap-1">
               <button type="button" className="semantic-button semantic-button-small" disabled={!selected} onClick={() => selected && focus(selected.event_id)}>定位当前</button>
               {workflow && <button type="button" className="semantic-button semantic-button-small" onClick={() => { const first = events.find(e => isKeyEvent(importance.get(e.event_id)?.level)); if (first) focus(first.event_id); }}>关键起点</button>}
@@ -359,17 +370,11 @@ export default function ExecutionWorkflowView({ trace, liveState, onEvidence, on
               <button type="button" className="semantic-button semantic-button-small" onClick={() => onEvidence(relation.from)}>查看起点原始记录</button>
             </section>; })}
           </div> : selected ? <div key={selected.event_id} className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
-            <div><h2 className="text-base font-semibold break-words">{behaviors.get(selected.event_id)?.title || selected.title}</h2><p className="mt-2 text-xs text-muted">{eventTypeLabel(selected.event_type)} · {executionStatusDisplay(selected.status).label}</p></div>
-            <div className="space-y-2 text-xs text-muted">
-              <div>执行者：{selected.actor?.id || selected.actor?.type || '—'}</div>
-              <div>开始：{formatDate(selected.time?.started_at || selected.timestamp)}</div>
-              <div>结束：{formatDate(selected.time?.ended_at || selected.ended_at)}</div>
-              {selected.time?.duration_ms != null && <div>耗时：{selected.time.duration_ms} ms</div>}
+            <div><h2 className="text-lg leading-snug font-semibold break-words">{behaviors.get(selected.event_id)?.title || selected.title}</h2><p className="mt-1 text-xs text-muted">{eventTypeLabel(selected.event_type)} · {executionStatusDisplay(selected.status).label}</p></div>
+            <div className="space-y-2 border-b border-line pb-3">
+              <button type="button" className="semantic-button" disabled={!selected.source_lines.length} onClick={() => onEvidence(selected.event_id)}>查看原始 Transcript</button>
+              <p className="text-[11px] text-muted break-words">原始记录行：{selected.source_lines.join(', ') || '未记录'}</p>
             </div>
-            <button type="button" className="semantic-button w-full justify-center" disabled={!selected.source_lines.length} onClick={() => onEvidence(selected.event_id)}>查看原始 Transcript</button>
-            <EventFeedbackPanel key={selected.event_id} sessionId={trace.session.session_id} eventId={selected.event_id} sequence={selected.sequence} title={behaviors.get(selected.event_id)?.title || selected.title} />
-            <p className="text-[11px] text-muted break-words">原始记录行：{selected.source_lines.join(', ') || '未记录'}</p>
-            {!!artifactIndex.byEvent.get(selected.event_id)?.length && <section><h3 className="text-xs font-semibold text-muted mb-2">关联文件</h3><EventArtifactList links={artifactIndex.byEvent.get(selected.event_id)!} onOpen={id => void onOpenArtifact(id)} /></section>}
             {importance.has(selected.event_id) && <section className="rounded-xl bg-orange-50 p-3 text-xs leading-5">
               <div className="font-semibold" style={{color:eventRoleColor(importance.get(selected.event_id)?.level)}}>{importanceLabel(importance.get(selected.event_id)?.level)} · {legacyClassification ? '评级' : '分类'}置信度 {confidenceLabel(importance.get(selected.event_id)?.confidence)}</div>
               <p className="mt-1">{importance.get(selected.event_id)?.reason}</p>
@@ -378,11 +383,21 @@ export default function ExecutionWorkflowView({ trace, liveState, onEvidence, on
             {behaviors.has(selected.event_id) && <>
               <p className="text-xs text-muted">行为依据：{({requested: '用户要求', planned: '计划或调用请求', performed: '记录到的执行', reported: '报告的结果', unknown: '尚不确定'})[behaviors.get(selected.event_id)!.fact_basis]} · 摘要置信度 {confidenceLabel(behaviors.get(selected.event_id)?.confidence)}</p>
               <DetailBlock title="AI 行为摘要" value={behaviors.get(selected.event_id)?.behavior_summary} />
-              <DetailBlock title="对象与输入" value={[...(behaviors.get(selected.event_id)?.objects || []), ...(behaviors.get(selected.event_id)?.inputs || [])].join('\n')} />
               <DetailBlock title="记录中的结果" value={behaviors.get(selected.event_id)?.outputs.join('\n')} />
+              <DetailBlock title="对象与输入" value={[...(behaviors.get(selected.event_id)?.objects || []), ...(behaviors.get(selected.event_id)?.inputs || [])].join('\n')} />
               <DetailBlock title="不确定性与限制" value={behaviors.get(selected.event_id)?.uncertainty.join('\n')} />
               <details className="text-xs"><summary className="cursor-pointer text-muted">查看行为证据</summary>{behaviors.get(selected.event_id)?.evidence_refs.map((ref, index) => <button type="button" key={index} className="block mt-2 text-left text-accent break-words" onClick={() => onEvidence(ref.event_id)}>{ref.quote}</button>)}</details>
             </>}
+            {selected.summary && <DetailBlock title="规则事件摘要" value={selected.summary} />}
+            {['tool_execution', 'command_execution'].includes(selected.event_type) ? <>
+              <DetailBlock title="执行结果" value={selected.payload.output ?? selected.payload.stdout} />
+              <DetailBlock title="执行输入" value={selected.payload.input ?? selected.payload.command} />
+              {selected.payload.stderr && <DetailBlock title="错误输出" value={selected.payload.stderr} />}
+              {selected.payload.alternate_requests && <DetailBlock title="存在差异的请求记录" value={selected.payload.alternate_requests} />}
+              {selected.payload.alternate_results && <DetailBlock title="存在差异的结果记录" value={selected.payload.alternate_results} />}
+            </> : <DetailBlock title="记录内容" value={selected.payload.text ?? selected.payload.result ?? selected.payload.content} />}
+            {!!artifactIndex.byEvent.get(selected.event_id)?.length && <section><h3 className="text-xs font-semibold text-muted mb-2">关联文件</h3><EventArtifactList links={artifactIndex.byEvent.get(selected.event_id)!} onOpen={id => void onOpenArtifact(id)} /></section>}
+            <EventFeedbackPanel key={selected.event_id} sessionId={trace.session.session_id} eventId={selected.event_id} sequence={selected.sequence} title={behaviors.get(selected.event_id)?.title || selected.title} />
             {assessedRelations.some(r => r.from === selected.event_id || r.to === selected.event_id) && <section>
               <h3 className="text-xs font-semibold text-muted mb-2">关系与审查 · 模型推断</h3>
               {assessedRelations.filter(r => r.from === selected.event_id || r.to === selected.event_id).map(relation => {
@@ -400,14 +415,13 @@ export default function ExecutionWorkflowView({ trace, liveState, onEvidence, on
                 </div>;
               })}
             </section>}
-            {selected.summary && <DetailBlock title="规则事件摘要" value={selected.summary} />}
-            {['tool_execution', 'command_execution'].includes(selected.event_type) ? <>
-              <DetailBlock title="执行输入" value={selected.payload.input ?? selected.payload.command} />
-              <DetailBlock title="执行结果" value={selected.payload.output ?? selected.payload.stdout} />
-              {selected.payload.stderr && <DetailBlock title="错误输出" value={selected.payload.stderr} />}
-              {selected.payload.alternate_requests && <DetailBlock title="存在差异的请求记录" value={selected.payload.alternate_requests} />}
-              {selected.payload.alternate_results && <DetailBlock title="存在差异的结果记录" value={selected.payload.alternate_results} />}
-            </> : <DetailBlock title="记录内容" value={selected.payload.text ?? selected.payload.result ?? selected.payload.content} />}
+            <details className="space-y-2 text-xs text-muted">
+              <summary className="cursor-pointer">执行时间与执行者</summary>
+              <div>执行者：{selected.actor?.id || selected.actor?.type || '—'}</div>
+              <div>开始：{formatDate(selected.time?.started_at || selected.timestamp)}</div>
+              <div>结束：{formatDate(selected.time?.ended_at || selected.ended_at)}</div>
+              {selected.time?.duration_ms != null && <div>耗时：{selected.time.duration_ms} ms</div>}
+            </details>
             <details className="text-xs"><summary className="cursor-pointer text-muted">完整事件字段</summary><DetailBlock title="Event" value={selected} /></details>
           </div> : <div className="p-4 text-sm text-muted">点击事件查看执行信息。</div>}
         </aside>}

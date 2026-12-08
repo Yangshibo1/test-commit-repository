@@ -94,7 +94,7 @@ def message_content(record: Mapping[str, Any]) -> Any:
     return message.get("content") if isinstance(message, dict) else None
 
 
-def is_human_prompt(record: Mapping[str, Any]) -> bool:
+def is_human_prompt(record: Mapping[str, Any], skill_invocations: Optional[Set[str]] = None) -> bool:
     """Return true only for a real human-authored task/follow-up message."""
     if record.get("type") != "user" or bool(record.get("isMeta")):
         return False
@@ -102,7 +102,8 @@ def is_human_prompt(record: Mapping[str, Any]) -> bool:
     if not isinstance(content, str) or not content.strip():
         return False
     if any(marker in content for marker in LOCAL_MARKERS):
-        return False
+        if str(record.get("uuid") or "") not in (skill_invocations or set()):
+            return False
     origin = record.get("origin")
     origin_kind = origin.get("kind") if isinstance(origin, dict) else None
     prompt_source = str(record.get("promptSource") or "").lower()
@@ -123,6 +124,51 @@ def is_subagent_notification(record: Mapping[str, Any]) -> bool:
 def _xml_value(text: str, name: str) -> Optional[str]:
     match = re.search(r"<{0}>(.*?)</{0}>".format(re.escape(name)), text, flags=re.DOTALL)
     return match.group(1).strip() if match else None
+
+
+def skill_command_text(record: Mapping[str, Any]) -> Optional[str]:
+    """Decode Claude's command envelope, never arbitrary XML in a message."""
+    text = message_content(record)
+    if record.get("type") != "user" or record.get("isMeta") or not isinstance(text, str):
+        return None
+    name = _xml_value(text, "command-name")
+    message = _xml_value(text, "command-message")
+    if not name or not name.startswith("/") or message != name[1:]:
+        return None
+    if re.sub(r"<(command-name|command-message|command-args)>.*?</\1>", "", text, flags=re.DOTALL).strip():
+        return None
+    if name[1:] in {"exit", "quit", "clear", "compact", "model", "config", "reload-plugins", "reload-skills", "help", "status", "login", "logout", "permissions", "plugin", "resume"}:
+        return None
+    return name + (" " + args if (args := _xml_value(text, "command-args")) else "")
+
+
+def skill_invocation_ids(records: Iterable[Mapping[str, Any]], hooks: Iterable[Mapping[str, Any]] = ()) -> Set[str]:
+    """A human command becomes a task only with execution/boundary evidence.
+
+    Nested Skill tool expansions are metadata, not additional human Turns.
+    """
+    records = list(records)
+    companions = {
+        str(r.get("parentUuid")) for r in records
+        if r.get("type") == "user" and r.get("isMeta") and r.get("turnCompanion")
+        and not r.get("sourceToolUseID")
+    }
+    submitted = {
+        (str(p.get("prompt_id") or p.get("promptId") or ""), str(p.get("prompt") or "").strip())
+        for h in hooks for p in [h.get("raw_payload") or {}]
+        if isinstance(p, dict) and p.get("hook_event_name") == "UserPromptSubmit" and not p.get("agent_id")
+    }
+    result = set()
+    for r in records:
+        command = skill_command_text(r)
+        uuid = str(r.get("uuid") or "")
+        prompt_id = str(r.get("promptId") or r.get("prompt_id") or "")
+        if uuid and command and (uuid in companions or (prompt_id, command) in submitted):
+            # Reuse the normal human-origin guard without the command markup.
+            ordinary = {**r, "message": {"content": command}}
+            if is_human_prompt(ordinary):
+                result.add(uuid)
+    return result
 
 
 def is_local_user_record(record: Mapping[str, Any]) -> bool:
@@ -485,6 +531,9 @@ def build_observer_trace(session_id: str, root: Optional[str] = None) -> Dict[st
         record = transcript_record(envelope)
         if record is not None:
             parsed.append((int(envelope.get("line_number") or 0), record))
+    skill_invocations = skill_invocation_ids(
+        (record for _, record in parsed), iter_jsonl(directory / "raw/hooks.jsonl")
+    )
 
     events: List[Dict[str, Any]] = []
     telemetry: List[Dict[str, Any]] = []
@@ -518,17 +567,17 @@ def build_observer_trace(session_id: str, root: Optional[str] = None) -> Dict[st
 
     # First pass: identify genuine human turns and classify transcript-only metadata.
     for line_number, record in parsed:
-        if is_human_prompt(record):
+        if is_human_prompt(record, skill_invocations):
             message_uuid = str(record.get("uuid") or "line-{0}".format(line_number))
             current_turn = stable_id("turn", session_id, message_uuid)
             event_id = stable_id("event", session_id, "prompt", message_uuid)
-            content = str(message_content(record) or "")
+            content = skill_command_text(record) if message_uuid in skill_invocations else str(message_content(record) or "")
             prompt_event = {
                 "event_id": event_id,
                 "sequence": 0,
                 "event_class": "interaction",
                 "event_type": "user_prompt",
-                "event_subtype": str(record.get("promptSource") or "human_message"),
+                "event_subtype": "skill_invocation" if message_uuid in skill_invocations else str(record.get("promptSource") or "human_message"),
                 "timestamp": record.get("timestamp"),
                 "ended_at": None,
                 "turn_id": current_turn,
@@ -548,6 +597,7 @@ def build_observer_trace(session_id: str, root: Optional[str] = None) -> Dict[st
                     "prompt_source": record.get("promptSource"),
                     "origin": record.get("origin"),
                     "permission_mode": record.get("permissionMode"),
+                    **({"command_markup": message_content(record)} if message_uuid in skill_invocations else {}),
                 },
                 "evidence": _evidence([line_number]),
                 "source_lines": [line_number],

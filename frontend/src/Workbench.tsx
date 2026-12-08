@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ClaudeTerminalPage from './pages/ClaudeTerminalPage';
 import ObserverPage from './pages/ObserverPage';
 import { WorkbenchPage } from './types/navigation';
@@ -15,6 +15,10 @@ function Workbench() {
   const [observerOpened, setObserverOpened] = useState(false);
   const [requestedSessionId, setRequestedSessionId] = useState<string | null>(null);
   const [sessionRequestVersion, setSessionRequestVersion] = useState(0);
+  const activeTab = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [page]);
 
   const navigate = (nextPage: WorkbenchPage, sessionId?: string) => {
     if (sessionId) {
@@ -26,26 +30,29 @@ function Workbench() {
   };
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden text-ink">
-      <header className="min-h-16 shrink-0 flex flex-wrap items-center gap-4 px-5 py-3 border-b border-line bg-[rgba(255,250,240,0.9)] backdrop-blur-2xl z-20">
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="w-10 h-10 border border-[rgba(217,119,69,0.42)] rounded-xl flex items-center justify-center bg-gradient-to-br from-white to-[#fff6ef] shadow-md">
-            <span className="text-accent font-bold text-sm rotate-[-4deg]">AV</span>
-          </div>
-          <div>
-            <div className="font-serif text-lg leading-none">AgentVAST</div>
-            <div className="text-[10px] text-muted font-mono mt-1">LOCAL CLAUDE WORKBENCH</div>
-          </div>
+    <div className="workbench flex flex-col overflow-hidden text-ink">
+      <header className="workbench-header">
+        <div className="workbench-brand">
+          <span className="workbench-mark" role="img" aria-label="AgentVAST">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M12 8v4m-6 4v-4h12v4" />
+              <rect x="9" y="3" width="6" height="5" rx="1" />
+              <rect x="3" y="16" width="6" height="5" rx="1" />
+              <rect x="15" y="16" width="6" height="5" rx="1" />
+            </svg>
+          </span>
+          <span className="workbench-wordmark" aria-hidden="true">AgentVAST</span>
         </div>
 
-        <nav aria-label="主导航" className="flex flex-wrap max-w-full items-center gap-1 p-1 rounded-xl bg-[rgba(234,223,212,0.55)] border border-line">
+        <nav aria-label="主导航" className="workbench-nav">
           {pages.map(([value, label]) => (
             <button
               key={value}
+              ref={page === value ? activeTab : undefined}
               type="button"
               aria-current={page === value ? 'page' : undefined}
               onClick={() => navigate(value)}
-              className={`px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-all ${page === value ? 'bg-white text-accent shadow-sm font-semibold' : 'text-muted hover:text-ink'}`}
+              className="workbench-nav-button"
             >
               {label}
             </button>

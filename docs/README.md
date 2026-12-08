@@ -2,6 +2,10 @@
 
 ## 现行文档
 
+- [`SingleChartWorkflow.md`](SingleChartWorkflow.md)：分析子任务到 D3/SVG 单图的 Claude skill、设计契约、渲染评审、自然语言修改及版本。
+
+- [`DesignCaseRAG.md`](DesignCaseRAG.md)：有证据的 View IR、关键词与结构化混合检索、真实 MC2 数据画像及设计适配首版实验。
+
 - [`../README.md`](../README.md)：安装、启动和常用命令。
 - [`AgentVAST系统设计总览.md`](AgentVAST系统设计总览.md)：当前产品边界、领域模型和系统架构。
 - [`记录字段设计.md`](记录字段设计.md)：schema 1.3 对外 JSON 与记录字段规范。
@@ -17,6 +21,8 @@
 - [`EventBehaviorRoles.md`](EventBehaviorRoles.md)：关键决策、正常执行、关键转折、关键结果的分类标准与旧版兼容。
 - [`EventWorkflowTurnView.md`](EventWorkflowTurnView.md)：当前各 Turn 横向并列、轮内向下展开的完整 Event 工作流布局和交互。
 - [`EventFeedback.md`](EventFeedback.md)：选择 Event、预览修改意见 Prompt 并发送给同一 Claude 会话，指导后续执行。
+- [`ChartingWorkbench.md`](ChartingWorkbench.md)：已实现的 Dataset → Chart 工作台、Agent 工具、人工微调、版本与使用限制。
+- [`DatasetToChartVegaLiteV1.md`](DatasetToChartVegaLiteV1.md)：Dataset → Chart Agent 能力模块的整体 Vega-Lite 方案及后续评估计划。
 - [`EventWorkflowVisualizationV1.md`](EventWorkflowVisualizationV1.md)：已被 Turn 展示替换的主线折叠和固定列布局实验记录。
 
 当前默认记录通道是 `python -m agentvast.agent_cli` 配合

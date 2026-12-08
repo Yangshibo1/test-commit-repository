@@ -41,7 +41,7 @@ class Config:
         else:
             load_dotenv()
 
-        self.api_base_url = os.getenv("LLM_API_BASE_URL", "https://hk.coin.hhm.moe")
+        self.api_base_url = os.getenv("LLM_API_BASE_URL", "https://rn.coin.hhm.moe")
         self.model = os.getenv("LLM_MODEL", "gpt-5.5")
         self.api_key = os.getenv("LLM_API_KEY", "")
 

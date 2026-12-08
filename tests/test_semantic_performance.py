@@ -11,6 +11,7 @@ from agentvast.observer.store import create_session
 from agentvast.observer.transcript_reader import snapshot_transcript
 from agentvast.semantic.pipeline import (
     SemanticWorkflowPartialError,
+    _boundary_validation_errors,
     _bounded_value_with_meta,
     _evidence_digest,
     run_semantic_workflow,
@@ -188,6 +189,71 @@ def test_parallel_failure_preserves_other_checkpoints_and_resumes(semantic_sessi
     } & set(resumed_provider.stages)
     assert resumed["inference_run"]["call_count"] == 9  # includes failed call
     assert resumed["inference_run"]["elapsed_seconds"] >= state["elapsed_seconds"]
+
+
+def test_boundary_resume_reuses_finished_batches_and_covers_each_pair(semantic_session, monkeypatch):
+    monkeypatch.setattr("agentvast.semantic.pipeline.BOUNDARY_BATCH_MAX_PAIRS", 2)
+    session_id, root = semantic_session
+
+    class BoundaryBatchProvider(MeasuredProvider):
+        def __init__(self, fail_batch=None):
+            super().__init__()
+            self.fail_batch = fail_batch
+            self.boundary_batches = []
+
+        def complete(self, prompt, stage, json_schema=None):
+            if stage == "episode_boundaries":
+                source = json.loads(prompt.split("SOURCE:\n", 1)[1].split("\n\nJSON_SCHEMA:", 1)[0])
+                pairs = source["required_adjacent_pairs"]
+                assert 1 <= len(pairs) <= 2
+                self.boundary_batches.append(pairs)
+                if len(self.boundary_batches) == self.fail_batch:
+                    raise SemanticProviderError("timeout", stage=stage, retryable=True, attempts=1)
+            return super().complete(prompt, stage, json_schema)
+
+    original = BoundaryBatchProvider(fail_batch=2)
+    with pytest.raises(SemanticWorkflowPartialError) as captured:
+        run_semantic_workflow(session_id, str(root), provider=original)
+    inference_id = captured.value.inference_id
+    stage_root = root / session_id / "derived/semantic_stages" / inference_id
+    assert (stage_root / "boundary_batches/001/result.json").is_file()
+    assert not (stage_root / "boundary_batches/002/result.json").exists()
+
+    resumed = BoundaryBatchProvider()
+    workflow = run_semantic_workflow(
+        session_id, str(root), provider=resumed, resume_inference=inference_id
+    )
+    assert workflow["validation"]["valid"]
+    assert resumed.boundary_batches[0] == original.boundary_batches[1]
+    assert original.boundary_batches[0] not in resumed.boundary_batches
+    pairs = original.boundary_batches[0] + [
+        pair for batch in resumed.boundary_batches for pair in batch
+    ]
+    candidates = json.loads((stage_root / "candidate_blocks.json").read_text())
+    ids = [item["candidate_episode_id"] for item in candidates]
+    assert pairs == [[left, right] for left, right in zip(ids, ids[1:])]
+
+
+def test_boundary_validation_allows_distinct_stages_with_a_shared_intent():
+    candidates = [
+        {"candidate_episode_id": candidate, "semantic_event_ids": [event]}
+        for candidate, event in (("left", "event-1"), ("right", "event-2"))
+    ]
+    boundary = {
+        "left_candidate_id": "left",
+        "right_candidate_id": "right",
+        "decision": "SPLIT",
+        "same_intent": True,
+        "reason": "同一目标下分别进行分析和汇报",
+        "evidence_event_ids": ["event-1", "event-2"],
+        "confidence_level": "high",
+    }
+    result = {"schema_version": "semantic-boundaries/0.1", "boundaries": [boundary]}
+    assert _boundary_validation_errors(candidates, result) == []
+    errors = _boundary_validation_errors(
+        candidates, {**result, "boundaries": [{**boundary, "decision": "MERGE", "same_intent": False}]}
+    )
+    assert [error["error"] for error in errors] == ["MERGE requires same_intent=true"]
 
 
 def test_digest_uses_total_budget_and_retains_error_and_conclusion():

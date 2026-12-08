@@ -13,6 +13,7 @@ from agentvast.observer.store import ensure_session_layout, iter_jsonl, write_js
 from agentvast.observer.trace_builder import (
     build_observer_trace,
     is_human_prompt,
+    skill_invocation_ids,
     stable_id,
 )
 
@@ -157,6 +158,7 @@ def derive_session(session_id: str, root: Optional[str] = None) -> Dict[str, Any
     )
     otel = list(iter_jsonl(directory / "raw" / "otel.jsonl"))
     transcript = list(iter_jsonl(directory / "raw" / "transcript.jsonl"))
+    skill_invocations = skill_invocation_ids((e.get("record") or {} for e in transcript), hooks)
 
     otel_by_tool: DefaultDict[str, List[Dict[str, Any]]] = defaultdict(list)
     otel_by_prompt: DefaultDict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -464,7 +466,7 @@ def derive_session(session_id: str, root: Optional[str] = None) -> Dict[str, Any
         if record_type == "user" and not blocks:
             if not isinstance(content, str) or not content:
                 continue
-            if not is_human_prompt(record):
+            if not is_human_prompt(record, skill_invocations):
                 continue
             if prompt_id and str(prompt_id) in hook_prompt_ids:
                 continue

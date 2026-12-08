@@ -634,31 +634,32 @@ function ClaudeTerminalPage({ onNavigate, visible }: Props) {
     aborted: '已中止',
     failed: '失败',
   };
+  const socketLabel: Record<SocketState, string> = {
+    idle: '等待连接',
+    connecting: '连接中',
+    connected: '已连接',
+    disconnected: '连接已断开',
+    error: '连接异常',
+  };
 
   return (
     <div className="relative h-full w-full min-h-0 min-w-0 flex flex-col p-2">
-      <section aria-label="Claude 终端" className="flex-1 min-w-0 min-h-0 flex flex-col rounded-2xl border border-[rgba(184,165,143,0.48)] bg-[rgba(255,255,255,0.86)] shadow-lg p-2">
-        <div className="shrink-0 flex flex-wrap items-center px-1 pb-2 gap-x-3 gap-y-1.5">
-          <div className="hidden sm:flex gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#d96c55]" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#dcaa55]" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#719d63]" />
-          </div>
-          <span className="font-mono text-xs text-muted">Claude Code</span>
+      <section aria-label="Claude 终端" className="flex-1 min-w-0 min-h-0 flex flex-col rounded-lg border border-[var(--workbench-line)] bg-white p-2">
+        <div className="shrink-0 flex flex-wrap items-center px-1 pb-2 gap-x-2 gap-y-1.5">
+          <span className="text-sm font-semibold">Claude Code</span>
+          <span className={`inline-flex items-center gap-1.5 text-xs ${running && socketState === 'connected' ? 'text-emerald-700' : 'text-[var(--workbench-muted)]'}`}>
+            <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
+            {running ? socketLabel[socketState] : '未启动'}
+          </span>
           {runActive && (
-            <span className="px-2.5 py-1 rounded-full text-[10px] font-mono text-accent bg-[#fff0e6] border border-[#e7b08d]">
-              RECORDING · {phaseLabel[workflowPhase ?? 'planning'] ?? workflowPhase}
+            <span className="text-xs text-[var(--workbench-muted)]">
+              记录中 · {phaseLabel[workflowPhase ?? 'planning'] ?? workflowPhase}
             </span>
           )}
-          <span className={`ml-auto px-2 py-1 rounded-full text-[10px] font-mono border ${
-            running && socketState === 'connected'
-              ? 'text-green-700 bg-green-50 border-green-200'
-              : 'text-muted bg-white border-line'
-          }`}>
-            {running ? '运行中' : '未启动'} · WS {socketState.toUpperCase()}
-          </span>
-          <button type="button" disabled={!running} onClick={()=>terminalRef.current?.redraw()} title="重新绘制屏幕，保留输入和会话历史" className="px-3 py-1.5 rounded-lg border border-line bg-white text-xs text-accent whitespace-nowrap disabled:opacity-40">重绘终端</button>
-          <button type="button" aria-expanded={controlsOpen} aria-controls="claude-session-controls" onClick={() => setControlsOpen(!controlsOpen)} className="px-3 py-1.5 rounded-lg border border-line bg-white text-xs text-accent whitespace-nowrap">{controlsOpen ? '收起设置' : '会话设置'}</button>
+          <div className="ml-auto flex flex-wrap gap-1.5">
+            <button type="button" disabled={!running} onClick={()=>terminalRef.current?.redraw()} title="重新绘制屏幕，保留输入和会话历史" className="workbench-control">重绘终端</button>
+            <button type="button" aria-expanded={controlsOpen} aria-controls="claude-session-controls" onClick={() => setControlsOpen(!controlsOpen)} className="workbench-control">会话设置</button>
+          </div>
         </div>
         <div className="flex-1 min-h-0 min-w-0">
           <ClaudeTerminal
@@ -677,8 +678,7 @@ function ClaudeTerminalPage({ onNavigate, visible }: Props) {
       <aside id="claude-session-controls" aria-label="Claude 会话设置" className={`${controlsOpen ? 'flex' : 'hidden'} absolute z-10 right-3 top-14 bottom-3 w-[390px] max-w-[calc(100%-1.5rem)] min-h-0 overflow-hidden flex-col rounded-2xl border border-[rgba(184,165,143,0.48)] bg-panel shadow-2xl p-4`}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-serif text-xl">Claude 运行</h2>
-            <p className="text-xs text-muted mt-1 leading-5">在终端中执行任务，结束会话后查看原始记录和工作流。</p>
+            <h2 className="text-base font-semibold">Claude 会话设置</h2>
           </div>
           <button type="button" aria-label="关闭会话设置" onClick={() => setControlsOpen(false)} className="shrink-0 p-1 rounded-lg text-muted hover:bg-stone-100">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>

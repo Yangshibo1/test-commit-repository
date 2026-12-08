@@ -1,0 +1,10 @@
+.venv/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+.pytest_cache/
+source.json
+scratch/
+result/
+frontend/public/visual-lab.json
+frontend/public/leak-replica.json

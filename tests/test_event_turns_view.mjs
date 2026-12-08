@@ -3,6 +3,25 @@ import test from 'node:test';
 import { groupEventsByTurn, layoutEventTurns } from '../frontend/src/utils/eventTurns.ts';
 import { mergeEventRelations } from '../frontend/src/utils/eventWorkflow.ts';
 
+test('unassigned disconnected batches stay vertical without inventing facts',()=>{
+  const events=Array.from({length:12},(_,i)=>({event_id:`orphan-${i}`,sequence:i,event_type:i%2?'tool_execution':'model_response',scope:{},payload:{}}));
+  const trace={events,turns:[],relations:[]};
+  const relations=[];
+  const layout=layoutEventTurns(trace,null,relations,false);
+  assert.equal(layout.turns.length,1);assert.equal(layout.turns[0].turn_id,null);
+  for(let i=1;i<events.length;i++)assert.ok(layout.positions.get(events[i].event_id).y>layout.positions.get(events[i-1].event_id).y);
+  assert.deepEqual(relations,[]);assert.deepEqual(trace.turns,[]);
+  assert.ok(layout.width<1000);
+});
+
+test('unassigned presentation constraints respect reverse explicit edges without a cycle',()=>{
+  const events=['a','b','c'].map((event_id,sequence)=>({event_id,sequence,event_type:'model_response',scope:{},payload:{}}));
+  const relations=[{relation_id:'back',from:'c',to:'a',kind:'logical'}];
+  const layout=layoutEventTurns({events,turns:[],relations:[]},null,relations,false);
+  assert.equal(layout.positions.size,3);
+  assert.ok(layout.positions.get('c').y<layout.positions.get('a').y);
+});
+
 const events = [
   {event_id:'u1',sequence:1,event_type:'user_prompt',scope:{turn_id:'t1'},payload:{content:'先读取数据'}},
   {event_id:'r1',sequence:2,event_type:'tool_execution',scope:{turn_id:'t1'},payload:{}},

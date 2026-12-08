@@ -166,35 +166,35 @@ export default function TranscriptView({ sessionId, focusLines, turnCount, refre
 
   return (
     <div className="h-full min-h-0 flex flex-col">
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 border-b border-line bg-white">
-        <div>
-          <h2 className="text-base font-semibold">{view === 'chain' ? `调用链（共 ${rounds} 轮）` : view === 'tools' ? `工具详情（共 ${tools.length} 个调用）` : `原始日志（共 ${lines.length} 行）`}</h2>
-          {view === 'raw' && <p className="text-[10px] text-muted font-mono" title={source}>{source || '选择会话或加载原始 JSONL 文件'}</p>}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 border-b border-[var(--workbench-line)] bg-white">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">{view === 'chain' ? `调用链（共 ${rounds} 轮）` : view === 'tools' ? `工具详情（共 ${tools.length} 个调用）` : `原始日志（共 ${lines.length} 行）`}</h2>
+          {view === 'raw' && <p className="text-[11px] text-[var(--workbench-muted)] break-all font-mono" title={source}>{source || '选择会话或加载原始 JSONL 文件'}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="Transcript 视图" className="flex items-center gap-1 rounded-xl bg-stone-100 p-1">
+          <div role="tablist" aria-label="Transcript 视图" className="transcript-tabs">
             {tabs.map(([mode, label]) => (
-              <button key={mode} id={`transcript-tab-${mode}`} type="button" role="tab" aria-selected={view === mode} aria-controls="transcript-panel" onClick={() => switchView(mode)} className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${view === mode ? 'bg-white text-accent shadow-sm' : 'text-muted hover:text-ink'}`}>{label}</button>
+              <button key={mode} id={`transcript-tab-${mode}`} type="button" role="tab" aria-selected={view === mode} aria-controls="transcript-panel" onClick={() => switchView(mode)}>{label}</button>
             ))}
           </div>
           {view === 'raw' && <>
-            <button type="button" disabled={loading || !content} aria-pressed={formatted} onClick={() => setFormatted(!formatted)} className="px-3 py-2 rounded-lg border border-line bg-white text-xs font-semibold whitespace-nowrap disabled:opacity-40">{formatted ? '还原原文' : '格式化'}</button>
-            <label className="px-3 py-2 rounded-lg border border-line bg-white text-xs cursor-pointer whitespace-nowrap">
+            <button type="button" disabled={loading || !content} aria-pressed={formatted} onClick={() => setFormatted(!formatted)} className="workbench-control">{formatted ? '还原原文' : '格式化'}</button>
+            <label className="workbench-control workbench-upload">
               加载 Transcript
-              <input type="file" accept=".jsonl,.json,.txt" className="hidden" disabled={loading} onChange={(event) => void upload(event.target.files?.[0])} />
+              <input type="file" accept=".jsonl,.json,.txt" disabled={loading} onChange={(event) => void upload(event.target.files?.[0])} />
             </label>
           </>}
-          <button type="button" aria-label="重新读取" title="重新读取" disabled={!sessionId || loading} onClick={() => setReload((value) => value + 1)} className="p-2 rounded-lg border border-line bg-white disabled:opacity-40">
+          <button type="button" aria-label="重新读取日志" title="重新读取日志" disabled={!sessionId || loading} onClick={() => setReload((value) => value + 1)} className="workbench-control">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9" /></svg>
           </button>
-          <button type="button" aria-label="复制日志" disabled={loading || !content} onClick={() => void copyLog()} className="flex items-center gap-2 px-3 py-2 rounded-xl border border-line bg-white text-xs font-semibold whitespace-nowrap disabled:opacity-40">
+          <button type="button" aria-label="复制日志" disabled={loading || !content} onClick={() => void copyLog()} className="workbench-control">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" /></svg>
             <span role="status">{copied ? '已复制' : '复制日志'}</span>
           </button>
         </div>
       </div>
       {error && <div role="alert" className="mx-5 mt-3 p-3 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs">{error}</div>}
-      <div id="transcript-panel" role="tabpanel" aria-labelledby={`transcript-tab-${view}`} className="flex-1 min-h-0 overflow-auto p-3 lg:p-4 space-y-3">
+      <div id="transcript-panel" role="tabpanel" aria-labelledby={`transcript-tab-${view}`} className="flex-1 min-h-0 overflow-auto p-3 lg:p-4 space-y-2 bg-[#f8fafb]">
         {loading ? <p className="p-5 text-center text-sm text-muted">正在读取原始 Transcript…</p> : view === 'raw' ? (
           <pre aria-label="原始 Transcript 内容" className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-5 font-mono">{displayedLog}</pre>
         ) : visibleItems.map((item) => (
@@ -228,9 +228,9 @@ function CollapsibleText({ text, limit = 750 }: { text: string; limit?: number }
 
 function ChainCard({ card, highlighted, lines }: { card: TranscriptCard; highlighted: boolean; lines: TranscriptLine[] }) {
   return (
-    <article id={`transcript-line-${card.lines[0]}`} data-source-lines={card.lines.join(',')} className={`rounded-xl border border-l-[4px] px-4 py-3.5 ${highlighted ? 'border-accent bg-orange-50/30 ring-1 ring-accent/20' : 'border-line bg-white'}`} style={{ borderLeftColor: accents[card.kind] }}>
+    <article id={`transcript-line-${card.lines[0]}`} data-source-lines={card.lines.join(',')} className={`rounded-md border border-l-[3px] px-4 py-3 ${highlighted ? 'border-[var(--workbench-accent)] bg-[var(--workbench-tint)]' : 'border-[var(--workbench-line)] bg-white'}`} style={{ borderLeftColor: accents[card.kind] }}>
       <div className="flex flex-wrap items-center gap-2 mb-2.5">
-        <span className="inline-flex h-7 min-w-7 px-1.5 items-center justify-center rounded-md bg-sky-100 text-sky-700 text-sm font-semibold">{card.sequence}</span>
+        <span className="min-w-6 text-xs font-semibold tabular-nums" style={{ color: accents[card.kind] }}>{card.sequence}</span>
         <h3 className="text-sm font-semibold">{card.title}</h3>
         <span className="ml-auto text-[10px] text-muted font-mono">L{card.lines.join(', ')}{card.timestamp && ` · ${card.timestamp}`}</span>
       </div>
@@ -247,7 +247,7 @@ function ToolCard({ tool, sequence, highlighted }: { tool: TranscriptTool; seque
   const labels = { success: '已完成', error: '执行失败', incomplete: '未记录结果', orphan: '未匹配请求' };
   const statusClass = tool.status === 'success' ? 'bg-emerald-50 text-emerald-700' : tool.status === 'error' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700';
   return (
-    <article id={`transcript-tool-${sequence}`} data-source-lines={[...tool.requestLines, ...tool.resultLines].join(',')} className={`rounded-xl border p-4 ${highlighted ? 'border-accent bg-orange-50/30' : 'border-line bg-white'}`}>
+    <article id={`transcript-tool-${sequence}`} data-source-lines={[...tool.requestLines, ...tool.resultLines].join(',')} className={`rounded-md border p-4 ${highlighted ? 'border-[var(--workbench-accent)] bg-[var(--workbench-tint)]' : 'border-[var(--workbench-line)] bg-white'}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-md bg-orange-100 text-accent text-sm font-semibold">{sequence}</span>
         <h3 className="text-sm font-semibold">{tool.name}</h3>

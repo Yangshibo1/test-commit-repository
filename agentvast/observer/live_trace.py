@@ -31,6 +31,8 @@ from .store import (
 from .trace_builder import build_observer_trace, load_observer_trace
 from .event_schema import compact_event
 
+LIVE_PROJECTION_VERSION = 2  # Rebuild cached traces after skill Turn recognition changes.
+
 
 def digest(value):
     return hashlib.sha256(
@@ -321,9 +323,10 @@ def sync_live_trace(session_id, root=None, settle_seconds=1.0, now=None):
             return state
         capture = capture_append(session_id, source, root)
         changed = capture["record_count"] != state.get("capture", {}).get("record_count")
-        if changed or not (directory / "derived/observer_trace.json").is_file():
+        if changed or state.get("projection_version") != LIVE_PROJECTION_VERSION or not (directory / "derived/observer_trace.json").is_file():
             trace = _project_capture(session_id, root)
             state["trace_revision"] = state.get("trace_revision", 0) + 1
+            state["projection_version"] = LIVE_PROJECTION_VERSION
         else:
             trace = load_observer_trace(session_id, root)
         hooks = list(iter_jsonl(directory / "raw/hooks.jsonl"))

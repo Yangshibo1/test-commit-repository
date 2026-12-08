@@ -58,6 +58,21 @@ export function layoutEventTurns(trace: ObserverTrace, workflow: EventWorkflow |
       section.events.filter(event => event.event_id !== section.prompt_event_id && !incoming.has(event.event_id))
         .forEach(event => graph.setEdge(section.prompt_event_id!, event.event_id, { weight: 0 }));
     }
+    if (!section.turn_id && !section.prompt_event_id) {
+      // Missing prompt capture must not place every disconnected batch on one
+      // horizontal rank. Chronology constrains presentation only; no relation
+      // or synthetic Turn is added to the factual graph.
+      const ordered = [...section.events].sort((a,b)=>a.sequence-b.sequence||a.event_id.localeCompare(b.event_id));
+      const reaches = (start:string, end:string) => {
+        const pending=[start], seen=new Set<string>();
+        while(pending.length){const id=pending.pop()!;if(id===end)return true;if(seen.has(id))continue;seen.add(id);pending.push(...(graph.successors(id)||[]));}
+        return false;
+      };
+      for(let i=1;i<ordered.length;i++) {
+        const previous=ordered[i-1].event_id, next=ordered[i].event_id;
+        if(!reaches(next,previous)&&!graph.hasEdge(previous,next))graph.setEdge(previous,next,{weight:0});
+      }
+    }
     dagre.layout(graph);
     const core = section.events.filter(event => isKeyEvent(importance.get(event.event_id)));
     const fallback = section.events.filter(event => isRoutineEvent(importance.get(event.event_id)) || !importance.has(event.event_id));

@@ -1,0 +1,29 @@
+// Original department-layer chart, refined in place structurally; archived output stays untouched.
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..');
+const [dataFile=path.join(root,'result/posting-department-layers-v5/data.json'),outDir=path.join(root,'result/posting-department-layers-polished'),orgFile=path.join(root,'result/posting-department-layers-v5/organization.json')]=process.argv.slice(2);
+const local=createRequire(path.join(root,'frontend/package.json'));
+const {build}=await import(pathToFileURL(local.resolve('esbuild')));
+const bundle=await build({entryPoints:[path.join(here,'department_polish.browser.mjs')],bundle:true,write:false,format:'iife',platform:'browser',target:['chrome110'],alias:{'d3-selection':local.resolve('d3-selection'),'d3-scale':local.resolve('d3-scale')}});
+const rows=JSON.parse(fs.readFileSync(dataFile,'utf8')),org=JSON.parse(fs.readFileSync(orgFile,'utf8'));
+if(rows.length!==252||rows.some(r=>!r.__row_id))throw Error('Expected original frozen 252-row snapshot');
+const json=v=>JSON.stringify(v).replaceAll('<','\\u003c');
+const css=fs.readFileSync(path.join(here,'department_polish.css'),'utf8');
+const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MC2 部门分层图</title><style>${css}</style></head><body><main>
+<header class="page-heading"><div><p class="project-name">VAST Challenge 2026 / MC2</p><h1>部门之间，行为如何衔接？</h1><p class="subtitle">沿真实时间追踪三条文件主题，核对跨部门路径与发布前后的行为。</p></div><div class="appearance"><label>外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><a href="../posting-department-layers-v5/index.html">查看原版</a></div></header>
+<div class="top-tools"><div id="chain-controls" aria-label="显示的链路"></div><div class="view-tools"><label>视角<select id="view"><option value="layers">部门分层</option><option value="flat">平面展开</option></select></label><label class="depth-control">层间距 <input id="depth" type="range" min="20" max="60" step="1" value="52"><output id="depth-value">52</output></label></div></div>
+<div class="time-tools"><div class="time-buttons"><button id="reset">完整时间</button><button id="zoom-in" aria-label="放大时间窗口">＋</button><button id="zoom-out" aria-label="缩小时间窗口">−</button></div><label>发布前后 5 秒<select id="post-focus"><option value="">选择发布事件</option><option>SwiftWren</option><option>HiddenOrca</option><option>MellowOtter</option></select></label><details class="custom-time"><summary>自定义时间</summary><div><label>开始<input type="datetime-local" step="1" id="start"></label><label>结束<input type="datetime-local" step="1" id="end"></label><button id="apply">应用窗口</button><span>UTC−07:00</span></div></details><span id="error" role="alert"></span></div>
+<details class="advanced"><summary>部门与显示设置</summary><div class="advanced-tools"><label>聚焦部门<select id="department-focus"><option value="">全部部门</option></select></label><label>强调链路<select id="topic-focus"><option value="">三条并看</option><option>SwiftWren</option><option>HiddenOrca</option><option>MellowOtter</option></select></label><label><input type="checkbox" id="cross-only">仅显示跨部门连线</label><label><input type="checkbox" id="monochrome">黑白 / 线型模式</label></div></details>
+<section class="chart-section" aria-label="部门分层传递图"><div class="chart-key"><div id="department-legend" aria-label="部门颜色图例"></div><span>● 行为　◆ 发布　× 删除文件</span></div><div class="chart-context"><p id="range-label"></p><p id="view-note"></p></div><div id="figure" aria-label="部门传递图；左右方向键逐条选择，Enter 核验证据"></div><p class="scroll-hint">图表可左右滚动，查看完整时间范围。</p><div class="chart-status"><span id="visible-count"></span><span id="link-count"></span></div></section>
+<p id="selection-notice" class="selection-notice" role="status"></p><div id="overlap" class="overlap" hidden><div><h2 id="overlap-title"></h2><button id="close-overlap">关闭候选</button></div><p>这些行为在当前比例下靠得很近，选择一条核验证据；未改变时间或合并记录。</p><div id="overlap-options"></div></div>
+<div class="reading-note"><p>线连接端点匹配的相邻行为，不表示完整因果链或传输耗时。多日总览存在秒级重叠，可点选候选或查看发布前后 5 秒。</p><a href="#evidence">查看选中证据</a></div>
+<section class="evidence" id="evidence" aria-label="选中行为证据"><div class="evidence-summary"><p class="section-label">行为证据</p><h2 id="detail-title">从图中选择一个行为</h2><p id="detail-direction">悬停查看局部衔接；点击或按 Enter，核对完整原始记录。</p><p id="detail-meta"></p><details class="provenance"><summary>组织来源与衔接依据</summary><p id="detail-org"></p><p id="detail-next"></p></details><p id="evidence-state" role="status"></p></div><div class="raw-panel"><div class="raw-heading"><h3>原始记录</h3><span>JSON / 未改写</span></div><pre id="raw" tabindex="0">尚未选择行为。</pre></div></section>
+<details class="event-table"><summary>行为证据表 <span id="table-count"></span></summary><div class="table-wrap"><table><thead><tr><th>文件主题</th><th>事件</th><th>时间 UTC−07:00</th><th>行为者</th><th>部门</th><th>委派目标</th><th>行为</th></tr></thead><tbody id="tbody"></tbody></table></div></details>
+<footer><p>空间分层借鉴用户提供的 AAVA 图；本图以部门而非功能阶段分层。层间距不是数量或组织等级，部门归属为组织快照。</p><span>本地 D3 / SVG · 252 条行为 · 19 人 · 6 部门</span></footer>
+</main><div id="tip" hidden role="status"></div><script id="dataset" type="application/json">${json(rows)}</script><script id="organization" type="application/json">${json(org)}</script><script>window.__departmentPolish=true;${bundle.outputFiles[0].text.replaceAll('</script','<\\/script')}</script></body></html>`;
+fs.mkdirSync(outDir,{recursive:true});fs.writeFileSync(path.join(outDir,'index.html'),html);
+fs.copyFileSync(dataFile,path.join(outDir,'data.json'));fs.copyFileSync(orgFile,path.join(outDir,'organization.json'));
+console.log(JSON.stringify({outDir,rows:rows.length,htmlBytes:Buffer.byteLength(html)}));

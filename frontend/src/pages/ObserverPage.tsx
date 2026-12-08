@@ -26,9 +26,14 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [localMetrics, setLocalMetrics] = useState<ObserverMetrics | null>(null);
   const [loading, setLoading] = useState(false);
+  const [submittingSemantic, setSubmittingSemantic] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [executionActions, setExecutionActions] = useState<HTMLDivElement | null>(null);
   const [executionStatus, setExecutionStatus] = useState<HTMLDivElement | null>(null);
+  const semanticRunning = ['scheduled', 'running', 'retrying'].includes(semanticProgress?.status || '');
+  const semanticResultPending = semanticProgress?.status === 'ready'
+    && !!semanticProgress.inference_id
+    && semanticProgress.inference_id !== semanticWorkflow?.inference_run.inference_id;
 
   const loadTrace = useCallback(async (sessionId: string) => {
     const requestId = ++traceRequestRef.current;
@@ -37,6 +42,7 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
     setLiveState(null);
     setSemanticWorkflow(null);
     setSemanticProgress(null);
+    setSubmittingSemantic(false);
     setSelectedEventId(null);
     setLocalMetrics(null);
     setLoading(true);
@@ -130,6 +136,45 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
     return () => {active=false; clearTimeout(timer);};
   }, [selectedSessionId, sessionRequestVersion]);
 
+  useEffect(() => {
+    if (!selectedSessionId || (!semanticRunning && !semanticResultPending)) return;
+    const requestId = traceRequestRef.current;
+    const endpoint = `/api/observations/${encodeURIComponent(selectedSessionId)}/semantic`;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, cache: 'no-store' } as const;
+    const active = () => !controller.signal.aborted && requestId === traceRequestRef.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const response = await fetch(`${endpoint}/progress`, options);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const progress = await response.json() as SemanticProgress;
+        if (!active()) return;
+        if (progress.status === 'ready') {
+          const result = await fetch(endpoint, options);
+          if (!result.ok) throw new Error(`HTTP ${result.status}`);
+          const workflow = normalizeSemanticWorkflow(await result.json());
+          if (!active()) return;
+          setSemanticWorkflow(workflow);
+        }
+        setSemanticProgress(progress);
+        if (progress.status === 'partial' || progress.status === 'failed') {
+          setError(progress.error || progress.message);
+        }
+        if (progress.status === 'ready' || progress.status === 'partial' || progress.status === 'failed' || progress.status === 'idle') return;
+      } catch {
+        if (!active()) return;
+        setSemanticProgress((previous) => previous && {
+          ...previous,
+          message: '暂时无法读取语义分析进度，正在重连…',
+        });
+      }
+      if (active()) timer = setTimeout(poll, 2500);
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [selectedSessionId, semanticRunning, semanticResultPending, sessionRequestVersion]);
+
   const handleUpload = useCallback(async (file: File | undefined) => {
     if (!file) return;
     setLoading(true);
@@ -139,9 +184,11 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
       if (!['observer-trace/1.0', 'observer-trace/2.0'].includes(value.schema_version) || !Array.isArray(value.events)) {
         throw new Error('请选择 derive 生成的 observer_trace.json');
       }
+      traceRequestRef.current += 1;
       setTrace(normalizeObserverTrace(value));
       setSemanticWorkflow(null);
       setSemanticProgress(null);
+      setSubmittingSemantic(false);
       setSelectedSessionId(value.session.session_id);
         setSelectedEventId(null);
     } catch (uploadError) {
@@ -174,7 +221,8 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
     resumeInference?: string | null,
   ) => {
     if (!selectedSessionId) return;
-    setLoading(true);
+    const requestId = traceRequestRef.current;
+    setSubmittingSemantic(true);
     setError(null);
     try {
       const response = await fetch(`/api/observations/${encodeURIComponent(selectedSessionId)}/semantic/generate`, {
@@ -188,39 +236,18 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
         }),
       });
       const body = await response.json().catch(() => ({}));
+      if (requestId !== traceRequestRef.current) return;
       if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
       if (body.schema_version) {
-        setSemanticWorkflow(body as SemanticWorkflow);
+        setSemanticWorkflow(normalizeSemanticWorkflow(body));
         setSemanticProgress(null);
         return;
       }
-      let progress = body as SemanticProgress;
-      setSemanticProgress(progress);
-      for (let attempt = 0; attempt < 800; attempt += 1) {
-        if (progress.status === 'ready') {
-          const semanticResponse = await fetch(`/api/observations/${encodeURIComponent(selectedSessionId)}/semantic`);
-          if (!semanticResponse.ok) throw new Error(`Semantic result HTTP ${semanticResponse.status}`);
-          setSemanticWorkflow(normalizeSemanticWorkflow(await semanticResponse.json()));
-          return;
-        }
-        if (progress.status === 'failed') {
-          throw new Error(progress.error || '语义工作流生成失败');
-        }
-        if (progress.status === 'partial') {
-          setError(progress.error || '语义处理已暂停，可从检查点继续');
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 750));
-        const progressResponse = await fetch(`/api/observations/${encodeURIComponent(selectedSessionId)}/semantic/progress`);
-        if (!progressResponse.ok) throw new Error(`Progress HTTP ${progressResponse.status}`);
-        progress = await progressResponse.json() as SemanticProgress;
-        setSemanticProgress(progress);
-      }
-      throw new Error('语义工作流生成超时');
+      setSemanticProgress(body as SemanticProgress);
     } catch (generationError) {
-      setError(generationError instanceof Error ? generationError.message : '语义工作流生成失败');
+      if (requestId === traceRequestRef.current) setError(generationError instanceof Error ? generationError.message : '语义工作流生成失败');
     } finally {
-      setLoading(false);
+      if (requestId === traceRequestRef.current) setSubmittingSemantic(false);
     }
   }, [selectedSessionId]);
 
@@ -231,32 +258,34 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
   const focusLines = trace?.events.find((event) => event.event_id === selectedEventId)?.source_lines || [];
 
   return (
-    <div className="h-full flex flex-col bg-[#fffaf5]">
-      <header className={`shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-2 border-b border-line bg-white/60 ${view === 'execution' ? 'observer-execution-header' : ''}`}>
+    <div className="h-full flex flex-col bg-[var(--workbench-surface)]">
+      <header className={`observer-header ${view === 'execution' ? 'observer-execution-header' : ''}`}>
         <div className="observer-page-heading min-w-0">
-          <h1 className="text-base font-semibold">{view === 'raw' ? '原始 Transcript' : view === 'execution' ? 'Agent 详细执行工作流' : '工作流可视化'}</h1>
-          {view === 'semantic' && <p className="hidden sm:block text-[11px] text-muted mt-1">按输入、规划、执行、修改梳理过程，展开语义块查看原阶段与证据</p>}
+          <h1>{view === 'raw' ? '原始 Transcript' : view === 'execution' ? 'Agent 详细执行工作流' : '工作流可视化'}</h1>
         </div>
         {view === 'execution' && <div ref={setExecutionActions} className="execution-header-actions-slot" />}
         {view === 'raw' && <MetricStrip metrics={localMetrics || trace?.metrics} />}
-        <select
-          aria-label="选择会话"
-          value={selectedSessionId || ''}
-          onChange={(event) => event.target.value && void loadTrace(event.target.value)}
-          className="ml-auto w-[170px] sm:w-[240px] max-w-full px-3 py-1.5 rounded-lg border border-line bg-white text-[11px] font-mono"
-        >
-          <option value="">选择会话</option>
-          {sessions.map((session) => (
-            <option key={session.session_id} value={session.session_id}>{session.session_id}</option>
-          ))}
-        </select>
-        {view !== 'raw' && (
-          <label className="px-3 py-2 rounded-xl border border-line-strong bg-white text-xs cursor-pointer hover:border-accent whitespace-nowrap">
-            导入记录
-            <input type="file" accept="application/json,.json" className="hidden" onChange={(event) => void handleUpload(event.target.files?.[0])} />
-          </label>
-        )}
-        <button type="button" onClick={() => void refreshSessions()} className="px-3 py-1.5 rounded-lg border border-line-strong bg-white text-xs hover:border-accent">刷新会话</button>
+        <div className="observer-session-tools">
+          <select
+            aria-label="选择会话"
+            title={selectedSessionId || undefined}
+            value={selectedSessionId || ''}
+            onChange={(event) => event.target.value && void loadTrace(event.target.value)}
+            className="observer-session-select workbench-control font-mono"
+          >
+            <option value="">选择会话</option>
+            {sessions.map((session) => (
+              <option key={session.session_id} value={session.session_id}>{session.session_id}</option>
+            ))}
+          </select>
+          {view !== 'raw' && (
+            <label className="workbench-control workbench-upload">
+              导入记录
+              <input type="file" accept="application/json,.json" onChange={(event) => void handleUpload(event.target.files?.[0])} />
+            </label>
+          )}
+          <button type="button" title="刷新会话列表" onClick={() => void refreshSessions()} className="workbench-control">刷新会话</button>
+        </div>
         {view === 'execution' && <div ref={setExecutionStatus} className="execution-header-status-slot" />}
       </header>
 
@@ -272,7 +301,7 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
             <SemanticWorkflowView
               trace={trace}
               workflow={semanticWorkflow}
-              loading={loading}
+              loading={loading || submittingSemantic || semanticRunning}
               progress={semanticProgress}
               onGenerate={generateSemantic}
               onEvidence={openEvidence}
@@ -295,11 +324,11 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
           )}
         </div>
       ) : (
-        <main className="flex-1 min-h-0 flex flex-col p-2 lg:p-3">
-          <section className="flex-1 min-h-0 border border-line rounded-2xl bg-white overflow-hidden shadow-sm">
+        <div className="flex-1 min-h-0 flex flex-col p-2 lg:p-3">
+          <section className="flex-1 min-h-0 border border-[var(--workbench-line)] rounded-lg bg-white overflow-hidden">
             <TranscriptView sessionId={selectedSessionId} focusLines={focusLines} turnCount={trace?.metrics.human_prompt_count} refreshRevision={liveState?.enabled ? liveState.trace_revision : undefined} onLocalMetricsChange={setLocalMetrics} />
           </section>
-        </main>
+        </div>
       )}
     </div>
   );
@@ -307,19 +336,19 @@ export default function ObserverPage({ view, onViewChange, requestedSessionId, s
 
 function MetricStrip({ metrics }: { metrics?: ObserverMetrics }) {
   const values = [
-    ['Turns', metrics?.human_prompt_count ?? 0],
-    ['Tools', metrics?.tool_call_count ?? 0],
-    ['Subagents', metrics?.subagent_result_count ?? 0],
-    ['Errors', metrics?.tool_error_count ?? 0],
-    ['Tool time', formatDuration(metrics?.total_tool_duration_ms)],
-    ['Cost', formatCost(metrics?.total_cost_usd)],
+    ['轮次', metrics?.human_prompt_count ?? 0],
+    ['工具调用', metrics?.tool_call_count ?? 0],
+    ['子任务', metrics?.subagent_result_count ?? 0],
+    ['错误', metrics?.tool_error_count ?? 0],
+    ['工具耗时', formatDuration(metrics?.total_tool_duration_ms)],
+    ['费用', formatCost(metrics?.total_cost_usd)],
   ];
   return (
     <dl aria-label="会话统计" className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {values.map(([label, value]) => (
         <div key={String(label)} className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt className="text-[10px] text-muted">{label}</dt>
-          <dd className="ot-stat text-sm font-semibold">{value}</dd>
+          <dt className="text-[11px] text-[var(--workbench-muted)]">{label}</dt>
+          <dd className="text-sm font-semibold tabular-nums">{value}</dd>
         </div>
       ))}
     </dl>

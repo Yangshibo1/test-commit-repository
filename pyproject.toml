@@ -9,9 +9,14 @@ dependencies = []
 [project.scripts]
 agentvast = "agentvast.cli:main"
 agentvast-agent = "agentvast.agent_cli:main"
+agentvast-chart = "agentvast.chart_cli:main"
+agentvast-design = "agentvast.design_cases.cli:main"
 agentvast-mcp = "agentvast.mcp_stdio:main"
 
 [project.optional-dependencies]
+visual-agent = [
+    "claude-agent-sdk==0.2.188; python_version >= '3.10'",
+]
 mcp = [
     "mcp>=1.28,<2.0; python_version >= '3.10'",
 ]

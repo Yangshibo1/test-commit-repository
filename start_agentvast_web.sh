@@ -23,17 +23,22 @@ fi
 cleanup() {
   if [[ -n "${BACKEND_PID:-}" ]]; then kill "$BACKEND_PID" 2>/dev/null || true; fi
   if [[ -n "${FRONTEND_PID:-}" ]]; then kill "$FRONTEND_PID" 2>/dev/null || true; fi
+  if [[ -n "${CONVERSATION_PID:-}" ]]; then kill "$CONVERSATION_PID" 2>/dev/null || true; fi
 }
 trap cleanup EXIT INT TERM
 
 cd "$REPOSITORY_ROOT"
 PATH="$REPOSITORY_ROOT/.venv/bin:$HOME/.local/bin:$PATH" \
+  AGENTVAST_NODE="$NODE_BIN" \
   "$PYTHON_BIN" -m agentvast.cli web \
   --project "$PROJECT_DIR" \
   --host 127.0.0.1 \
   --port 8765 \
   --claude-command "$CLAUDE_COMMAND" &
 BACKEND_PID=$!
+
+"$PYTHON_BIN" -m agentvast.visualization.preview --project "$PROJECT_DIR" --port 8767 &
+CONVERSATION_PID=$!
 
 cd "$REPOSITORY_ROOT/frontend"
 "$NODE_BIN" node_modules/vite/bin/vite.js --host 127.0.0.1 --port 3000 &

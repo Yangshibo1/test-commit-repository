@@ -42,6 +42,8 @@ from agentvast.semantic.provider import SemanticConfig, SemanticProvider, Semant
 from agentvast.semantic.performance import SemanticPerformance
 
 ALLOWED_RELATIONS = {"VALIDATES", "REFINES", "USES_RESULT_FROM", "RETRY_OF"}
+BOUNDARY_BATCH_MAX_PAIRS = 24
+BOUNDARY_BATCH_MAX_BYTES = 40_000
 EXECUTION_EVENT_TYPES = {"tool_execution", "command_execution"}
 MODEL_RESPONSE_EVENT_TYPES = {"model_response", "assistant_message"}
 WORKFLOW_EVENT_TYPES = {
@@ -958,6 +960,30 @@ def _is_retry_pair(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
     return False
 
 
+def _boundary_batches(
+    candidate_views: List[Dict[str, Any]], full_prompt: str
+) -> List[Tuple[int, int, str]]:
+    """Partition adjacent pairs, reusing the last candidate in the next batch."""
+    if len(candidate_views) <= 1 or (
+        len(candidate_views) <= BOUNDARY_BATCH_MAX_PAIRS + 1
+        and len(full_prompt.encode("utf-8")) <= BOUNDARY_BATCH_MAX_BYTES
+    ):
+        return [(0, len(candidate_views), full_prompt)]
+
+    batches: List[Tuple[int, int, str]] = []
+    start = 0
+    while start < len(candidate_views) - 1:
+        end = min(start + BOUNDARY_BATCH_MAX_PAIRS + 1, len(candidate_views))
+        prompt = segmentation_prompt(candidate_views[start:end])
+        # Keep at least the two candidates needed to decide one boundary.
+        while end > start + 2 and len(prompt.encode("utf-8")) > BOUNDARY_BATCH_MAX_BYTES:
+            end -= 1
+            prompt = segmentation_prompt(candidate_views[start:end])
+        batches.append((start, end, prompt))
+        start = end - 1
+    return batches
+
+
 def _boundary_validation_errors(
     candidates: List[Dict[str, Any]], value: Mapping[str, Any]
 ) -> List[Dict[str, Any]]:
@@ -1012,10 +1038,9 @@ def _boundary_validation_errors(
             errors.append({"path": path + ".decision", "error": "must be MERGE or SPLIT"})
         if not isinstance(boundary.get("same_intent"), bool):
             errors.append({"path": path + ".same_intent", "error": "must be boolean"})
+        # Blocks may share an intent while serving distinct stages or a hard split.
         if decision == "MERGE" and boundary.get("same_intent") is not True:
             errors.append({"path": path, "error": "MERGE requires same_intent=true"})
-        if decision == "SPLIT" and boundary.get("same_intent") is not False:
-            errors.append({"path": path, "error": "SPLIT requires same_intent=false"})
         if not str(boundary.get("reason") or "").strip():
             errors.append({"path": path + ".reason", "error": "must be non-empty"})
         if boundary.get("confidence_level") not in {"high", "medium", "low"}:
@@ -1067,6 +1092,7 @@ def _effective_boundaries(
     candidates: List[Dict[str, Any]],
     value: Optional[Mapping[str, Any]],
     fallback_reason: Optional[str] = None,
+    fallback_by_left: Optional[Mapping[str, str]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[List[str]]]:
     raw_by_pair: Dict[Tuple[str, str], Mapping[str, Any]] = {}
     for item in (value or {}).get("boundaries") or []:
@@ -1101,11 +1127,12 @@ def _effective_boundaries(
             override_reason = "maximum_candidates_per_episode"
         elif group_subagents + _subagent_anchor_count(right) > 1:
             override_reason = "maximum_subagent_results_per_episode"
+        pair_fallback = (fallback_by_left or {}).get(pair[0], fallback_reason)
         effective = (
-            "SPLIT" if override_reason or fallback_reason or model_decision != "MERGE" else "MERGE"
+            "SPLIT" if override_reason or pair_fallback or model_decision != "MERGE" else "MERGE"
         )
         origin = (
-            "hard_constraint" if override_reason else "fallback" if fallback_reason else "model"
+            "hard_constraint" if override_reason else "fallback" if pair_fallback else "model"
         )
         decision = {
             "left_candidate_id": pair[0],
@@ -1113,7 +1140,7 @@ def _effective_boundaries(
             "model_decision": model_decision if raw else None,
             "effective_decision": effective,
             "decision_origin": origin,
-            "reason": str(raw.get("reason") or fallback_reason or override_reason or ""),
+            "reason": str(raw.get("reason") or pair_fallback or override_reason or ""),
             "override_reason": override_reason,
             "evidence_event_ids": [str(item) for item in raw.get("evidence_event_ids") or []],
             "model_confidence": raw.get("confidence_level"),
@@ -2792,6 +2819,29 @@ def run_semantic_workflow(
                 response_mode=mode,
             )
 
+    def classify_boundary_batch(batch_candidates, prompt, output_directory):
+        output = complete(
+            semantic_provider, prompt, "episode_boundaries", BOUNDARY_SCHEMA, retry_progress
+        )
+        remember_response_mode(output)
+        _write_json(output_directory / "boundary_raw_response.json", output)
+        errors = _boundary_validation_errors(batch_candidates, output)
+        if not errors:
+            return output, []
+        repaired = complete(
+            semantic_provider,
+            repair_prompt("BOUNDARY_CLASSIFICATION", prompt, output, errors, BOUNDARY_SCHEMA),
+            "episode_boundaries_repair",
+            BOUNDARY_SCHEMA,
+            retry_progress,
+        )
+        remember_response_mode(repaired)
+        _write_json(output_directory / "boundary_repair_response.json", repaired)
+        repaired_errors = _boundary_validation_errors(batch_candidates, repaired)
+        if repaired_errors:
+            return None, errors + repaired_errors
+        return repaired, []
+
     _emit_progress(progress_callback, "boundaries", 16, "判断相邻候选块边界")
     boundary_candidates = [_boundary_candidate_view(candidate) for candidate in candidates]
     boundary_prompt = segmentation_prompt(boundary_candidates)
@@ -2807,6 +2857,7 @@ def run_semantic_workflow(
     boundary_output: Optional[Dict[str, Any]] = None
     boundary_errors: List[Dict[str, Any]] = []
     boundary_fallback: Optional[str] = None
+    boundary_fallback_by_left: Dict[str, str] = {}
     validated_boundaries_path = stage_root / "validated_boundaries.json"
     episodes_path = stage_root / "episodes.json"
     if resume_inference and validated_boundaries_path.is_file() and episodes_path.is_file():
@@ -2822,42 +2873,53 @@ def run_semantic_workflow(
     else:
         try:
             if semantic_provider is not None:
-                boundary_output = complete(
-                    semantic_provider,
-                    boundary_prompt,
-                    "episode_boundaries",
-                    BOUNDARY_SCHEMA,
-                    retry_progress,
-                )
-                remember_response_mode(boundary_output)
-                _write_json(stage_root / "boundary_raw_response.json", boundary_output)
-                boundary_errors = _boundary_validation_errors(candidates, boundary_output)
-                if boundary_errors:
-                    repaired = complete(
-                        semantic_provider,
-                        repair_prompt(
-                            "BOUNDARY_CLASSIFICATION",
-                            boundary_prompt,
-                            boundary_output,
-                            boundary_errors,
-                            BOUNDARY_SCHEMA,
-                        ),
-                        "episode_boundaries_repair",
-                        BOUNDARY_SCHEMA,
-                        retry_progress,
+                batches = _boundary_batches(boundary_candidates, boundary_prompt)
+                fallback_name = "model_boundary_output_invalid_after_repair"
+                if len(batches) == 1:
+                    boundary_output, boundary_errors = classify_boundary_batch(
+                        candidates, boundary_prompt, stage_root
                     )
-                    remember_response_mode(repaired)
-                    _write_json(stage_root / "boundary_repair_response.json", repaired)
-                    repaired_errors = _boundary_validation_errors(candidates, repaired)
-                    if repaired_errors:
-                        boundary_errors.extend(repaired_errors)
-                        boundary_fallback = "model_boundary_output_invalid_after_repair"
-                        warnings.append(
-                            "Model boundary output remained invalid; uncertain boundaries defaulted to SPLIT"
+                    if boundary_errors:
+                        boundary_fallback = fallback_name
+                else:
+                    combined: List[Dict[str, Any]] = []
+                    for index, (start, end, prompt) in enumerate(batches, 1):
+                        batch_root = stage_root / "boundary_batches" / f"{index:03d}"
+                        result_path = batch_root / "result.json"
+                        batch_candidates = candidates[start:end]
+                        prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+                        saved = _read_json(result_path) if resume_inference and result_path.is_file() else {}
+                        if saved.get("prompt_sha256") == prompt_hash:
+                            output, errors = saved["response"], saved["errors"]
+                        else:
+                            _write_json(batch_root / "request.json", {"prompt": prompt})
+                            output, errors = classify_boundary_batch(batch_candidates, prompt, batch_root)
+                            _write_json(result_path, {
+                                "prompt_sha256": prompt_hash,
+                                "response": output,
+                                "errors": errors,
+                            })
+                        if output is not None:
+                            combined.extend(output["boundaries"])
+                        if errors:
+                            boundary_errors.extend({**error, "batch": index} for error in errors)
+                            boundary_fallback_by_left.update(
+                                (str(candidate["candidate_episode_id"]), fallback_name)
+                                for candidate in batch_candidates[:-1]
+                            )
+                        _emit_progress(
+                            progress_callback,
+                            "boundaries",
+                            16 + int(13 * index / len(batches)),
+                            f"已判断阶段边界 {index}/{len(batches)} 批",
+                            current=index,
+                            total=len(batches),
                         )
-                    else:
-                        boundary_output = repaired
-                        boundary_errors = []
+                    boundary_output = {"schema_version": "semantic-boundaries/0.1", "boundaries": combined}
+                if boundary_errors:
+                    warnings.append(
+                        "Model boundary output remained invalid; uncertain boundaries defaulted to SPLIT"
+                    )
             else:
                 boundary_fallback = "rules_only_candidate_boundaries"
         except SemanticProviderError as error:
@@ -2866,7 +2928,7 @@ def run_semantic_workflow(
                 inference_state,
                 status="partial" if error.retryable else "failed",
                 stage="boundaries",
-                percent=16,
+                percent=int(inference_state.get("percent") or 16),
                 retryable=error.retryable,
                 error=str(error),
                 error_type=error.error_type,
@@ -2874,8 +2936,9 @@ def run_semantic_workflow(
             raise SemanticWorkflowPartialError(str(error), inference_state) from error
         decisions, groups = _effective_boundaries(
             candidates,
-            boundary_output if not boundary_errors else None,
+            boundary_output,
             fallback_reason=boundary_fallback,
+            fallback_by_left=boundary_fallback_by_left,
         )
         episodes = _materialize_episodes(session_id, candidates, groups, decisions)
     _emit_progress(

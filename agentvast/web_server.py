@@ -904,7 +904,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["*"],
     )
     manager = TerminalManager(
@@ -1053,6 +1053,7 @@ def create_app(
                 "passive_observer_terminal",
                 "terminal_size_ownership",
                 "event_feedback",
+                "vega_lite_charting",
                 "live_turn_trace",
                 "manual_turn_analysis",
             ],
@@ -1113,6 +1114,45 @@ def create_app(
             result.update(can_send=True, reason="将作为新一轮用户消息发送给此 Claude 会话")
         return result
 
+    async def prepare_chart_agent(store, dataset_id, chart_id, content):
+        from agentvast.charting.agent import agent_prompt
+        prompt = agent_prompt(store, dataset_id, chart_id, content)
+        session = manager.current
+        value = {"feedback_id": "feedback_" + uuid.uuid4().hex[:24], "session_id": session.claude_session_id if session else None,
+                 "status": "draft", "prompt": prompt, "content": content, "created_at": utc_now(),
+                 "project_root": str(store.project), "dataset_id": dataset_id, "chart_id": chart_id, "kind": "chart_request"}
+        if session and session.is_alive():
+            save_feedback(value, session.observer_root)
+            delivery = await feedback_target(session.claude_session_id)
+            if session.project_root.resolve() != store.project:
+                delivery.update(can_send=False, reason="当前 Claude 属于另一项目，请先在 Claude 运行页启动此项目")
+        else:
+            folder = store.root / "requests"
+            folder.mkdir(exist_ok=True)
+            (folder / (value["feedback_id"] + ".json")).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+            delivery = {"can_send": False, "terminal_session_id": None, "reason": "可复制 Prompt；直接发送前请先启动此项目的 Claude"}
+        return {"feedback": value, "delivery": delivery}
+
+    from agentvast.charting.api import create_chart_router
+    app.include_router(create_chart_router(manager.default_project, prepare_chart_agent))
+
+    async def prepare_visual_agent(project, prompt):
+        session = manager.current
+        value = {"feedback_id": "feedback_" + uuid.uuid4().hex[:24], "session_id": session.claude_session_id if session else None,
+                 "status": "draft", "prompt": prompt, "content": "继续交互式可视化创作", "created_at": utc_now(),
+                 "project_root": str(project), "kind": "visualization_request"}
+        if session and session.is_alive():
+            save_feedback(value, session.observer_root)
+            delivery = await feedback_target(session.claude_session_id)
+            if session.project_root.resolve() != project:
+                delivery.update(can_send=False, reason="Claude属于另一项目，请切换到当前项目")
+        else:
+            delivery = {"can_send": False, "terminal_session_id": None, "reason": "先启动Claude，或复制指令到Claude Code"}
+        return {"feedback": value, "delivery": delivery}
+
+    from agentvast.visualization.api import create_studio_router
+    app.include_router(create_studio_router(manager.default_project, prepare_visual_agent))
+
     @app.post("/api/observations/{session_id}/events/{event_id}/feedback")
     async def prepare_event_feedback(session_id: str, event_id: str, request: EventFeedbackRequest) -> Dict[str, Any]:
         try:
@@ -1155,6 +1195,8 @@ def create_app(
             session = manager.current
             if not delivery["can_send"]:
                 raise HTTPException(status_code=409, detail=delivery["reason"])
+            if value.get("project_root") and session and Path(value["project_root"]).resolve() != session.project_root.resolve():
+                raise HTTPException(status_code=409, detail="此图表属于另一项目，不能发送给当前 Claude")
             if session is None or request.terminal_session_id != session.session_id:
                 raise HTTPException(status_code=409, detail="Claude 终端连接已变化，请刷新预览后重试")
             try:
